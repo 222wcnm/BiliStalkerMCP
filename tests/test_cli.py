@@ -34,31 +34,42 @@ class _FakeServer:
     def __init__(self, *, error: Exception | None = None) -> None:
         self.error = error
         self.transport: str | None = None
+        self.loop: asyncio.AbstractEventLoop | None = None
+        self.client_closed = False
 
-    def run(self, *, transport: str) -> None:
+    async def run_async(self, *, transport: str) -> None:
         self.transport = transport
+        self.loop = asyncio.get_running_loop()
         if self.error is not None:
             raise self.error
+
+    async def close_client(self) -> None:
+        assert asyncio.get_running_loop() is self.loop
+        self.client_closed = True
 
 
 @pytest.mark.parametrize("argv", [[], ["serve"]])
 def test_main_returns_zero_after_normal_shutdown(monkeypatch, argv):
     fake_server = _FakeServer()
     monkeypatch.setattr(server, "create_server", lambda: fake_server)
-    monkeypatch.setattr(cli, "_configure_logging", lambda: None)
-    monkeypatch.setattr(cli, "_close_http_client_sync", lambda: None)
+    monkeypatch.setattr(
+        http_client, "close_shared_http_client", fake_server.close_client
+    )
 
     assert cli.main(argv) == 0
     assert fake_server.transport == "stdio"
+    assert fake_server.client_closed
 
 
 def test_main_returns_nonzero_when_server_start_fails(monkeypatch):
     fake_server = _FakeServer(error=RuntimeError("startup failed"))
     monkeypatch.setattr(server, "create_server", lambda: fake_server)
-    monkeypatch.setattr(cli, "_configure_logging", lambda: None)
-    monkeypatch.setattr(cli, "_close_http_client_sync", lambda: None)
+    monkeypatch.setattr(
+        http_client, "close_shared_http_client", fake_server.close_client
+    )
 
     assert cli.main([]) == 1
+    assert fake_server.client_closed
 
 
 @pytest.mark.parametrize("argv", [["--help"], ["--version"], ["call", "--help"]])

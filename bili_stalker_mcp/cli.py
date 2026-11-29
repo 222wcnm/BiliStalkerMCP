@@ -87,19 +87,10 @@ def _configure_logging() -> None:
     root.addHandler(handler)
 
 
-def _close_http_client_sync() -> None:
-    from .infra.http_client import close_shared_http_client
-
-    try:
-        asyncio.run(close_shared_http_client())
-    except RuntimeError:
-        # Best-effort cleanup only.
-        pass
-
-
 def _serve() -> int:
     """Preserve the existing MCP stdio entrypoint."""
     try:
+        from bili_stalker_mcp.infra.http_client import close_shared_http_client
         from bili_stalker_mcp.server import create_server
 
         _configure_logging()
@@ -109,7 +100,15 @@ def _serve() -> int:
         )
 
         mcp = create_server()
-        mcp.run(transport="stdio")
+
+        async def run_server() -> None:
+            try:
+                await mcp.run_async(transport="stdio")
+            finally:
+                # The curl session belongs to the server's event loop.
+                await close_shared_http_client()
+
+        asyncio.run(run_server())
 
     except ImportError as exc:
         print(f"Import error: {exc}", file=sys.stderr)
@@ -118,8 +117,6 @@ def _serve() -> int:
     except Exception:
         logger.exception("server_start_failed", extra={"event": "server_start_failed"})
         return 1
-    finally:
-        _close_http_client_sync()
 
     return 0
 
